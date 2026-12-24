@@ -4,6 +4,7 @@ from __future__ import annotations
 import re
 import sqlite3
 import subprocess
+from contextlib import closing
 from dataclasses import dataclass, field
 from pathlib import Path
 from urllib.parse import quote
@@ -36,13 +37,13 @@ class ContactLookup:
         return self.phones.get(_phone_key(handle), handle)
 
     @classmethod
-    def load(cls) -> "ContactLookup":
+    def load(cls, directory: Path = ADDRESS_BOOK_DIRECTORY) -> "ContactLookup":
         """Best-effort lookup: missing permission must never block message analysis."""
         lookup = cls()
         try:
             # Current macOS versions place the database under Sources/<account-id>/.
             # Older versions stored it directly in AddressBook, hence recursive discovery.
-            stores = list(ADDRESS_BOOK_DIRECTORY.rglob("*.abcddb"))
+            stores = list(directory.rglob("*.abcddb"))
         except OSError:
             return lookup
         lookup.stores_found = len(stores)
@@ -107,7 +108,7 @@ return outputRows as text
 
     def _read_store(self, path: Path) -> None:
         uri = f"file:{quote(str(path))}?mode=ro"
-        with sqlite3.connect(uri, uri=True) as connection:
+        with closing(sqlite3.connect(uri, uri=True)) as connection:
             connection.row_factory = sqlite3.Row
             tables = {row[0] for row in connection.execute("SELECT name FROM sqlite_master WHERE type = 'table'")}
             if not {"ZABCDRECORD", "ZABCDPHONENUMBER"}.issubset(tables):

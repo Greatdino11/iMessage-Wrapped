@@ -2,12 +2,14 @@
 from __future__ import annotations
 
 import sqlite3
+from contextlib import closing
 from pathlib import Path
 from urllib.parse import quote
 
 from analytics import Message, apple_nanoseconds_to_unix
 
 DEFAULT_CHAT_DB = Path.home() / "Library" / "Messages" / "chat.db"
+ONE_TO_ONE = 45  # Apple's chat.style for a chat with one person; group chats are 43
 
 
 def _access_error(path: Path, error: Exception) -> RuntimeError:
@@ -40,7 +42,7 @@ def schema_for(path: Path = DEFAULT_CHAT_DB) -> dict:
     if not result["exists"]:
         return result
     try:
-        with read_only_connection(path) as connection:
+        with closing(read_only_connection(path)) as connection:
             tables = [row[0] for row in connection.execute("SELECT name FROM sqlite_master WHERE type='table'")]
             result["tables"] = {
                 table: [column["name"] for column in connection.execute(f"PRAGMA table_info('{table}')")]
@@ -53,8 +55,10 @@ def schema_for(path: Path = DEFAULT_CHAT_DB) -> dict:
 
 
 def extract_messages(path: Path = DEFAULT_CHAT_DB) -> list[Message]:
-    """Extract the stable subset of schema fields used by the MVP.
+    """Extract the stable subset of schema fields used by the MVP, from one-to-one chats.
 
+    Group chats are left out: a friend's posts there would count as messages to you, but yours wouldn't count as
+    messages to them, so anyone you share a busy group with would look one-sided.
     The availability checks keep the importer resilient to macOS schema changes.
     """
     schema = schema_for(path)
@@ -68,6 +72,7 @@ def extract_messages(path: Path = DEFAULT_CHAT_DB) -> list[Message]:
     service = "m.service" if "service" in message_columns else "NULL"
     handle = "COALESCE(h.id, c.chat_identifier, 'Unknown')" if "handle_id" in message_columns else "COALESCE(c.chat_identifier, 'Unknown')"
     handle_join = "LEFT JOIN handle h ON h.ROWID = m.handle_id" if "handle_id" in message_columns else ""
+    one_to_one = f"AND c.style = {ONE_TO_ONE}" if "style" in schema["tables"]["chat"] else ""
     query = f"""
       SELECT c.ROWID AS chat_id, {handle} AS participant, m.date, m.is_from_me, {text} AS text, {service} AS service
       FROM message m
@@ -77,9 +82,10 @@ def extract_messages(path: Path = DEFAULT_CHAT_DB) -> list[Message]:
       WHERE m.date IS NOT NULL
         AND LOWER(COALESCE({service}, '')) NOT LIKE '%facetime%'
         AND LOWER(COALESCE(c.chat_identifier, '')) NOT LIKE '%facetime%'
+        {one_to_one}
       ORDER BY m.date ASC
     """
-    with read_only_connection(path) as connection:
+    with closing(read_only_connection(path)) as connection:
         return [
             Message(
                 chat_id=str(row["chat_id"]), participant=str(row["participant"]),

@@ -1,8 +1,25 @@
-"""Safe fictional fixture data used for the demo experience."""
+"""Turn the numbers from analytics.py into the report the page shows."""
 from __future__ import annotations
 
+from collections.abc import Iterable
 from datetime import datetime
 from math import log1p
+from pathlib import Path
+
+from analytics import analyze
+from contacts import ADDRESS_BOOK_DIRECTORY, ContactLookup
+from imessage import DEFAULT_CHAT_DB, extract_messages
+
+MIN_MESSAGES = 400  # fewer than this says little about how two people talk
+
+
+def build_report(chat_db: Path = DEFAULT_CHAT_DB, address_book: Path = ADDRESS_BOOK_DIRECTORY, exclude: Iterable[str] = ()) -> dict:
+    """Read Messages and Contacts, and return the finished report. The demo uses this too, on invented data."""
+    contacts = ContactLookup.load(address_book)
+    messages = extract_messages(chat_db)
+    report = report_from_analysis(analyze(messages, contacts.name_for), exclude)
+    report["contact_lookup"] = contacts.summary_for([message.participant for message in messages])
+    return report
 
 
 def _first_name(person: dict) -> str:
@@ -78,61 +95,18 @@ def _fingerprint(person: dict) -> list[dict]:
     ]
 
 
-def demo_report() -> dict:
-    return {
-        "mode": "demo",
-        "summary": {"message_count": 47293, "conversation_count": 36, "date_range": "Jan 2022 — Jul 2026", "you": "You"},
-        "spotlight": {
-            "name": "Alex", "avatar": "A", "relationship": "Your most balanced friendship",
-            "headline": "You meet each other in the middle.",
-            "body": "Over four years, your conversations with Alex have stayed remarkably mutual — in both volume and momentum.",
-            "sent_ratio": 0.52, "initiation_ratio": 0.49, "reply_minutes": 18, "your_reply_minutes": 16, "their_reply_minutes": 20, "active_months": 42, "total_messages": 8942,
-        },
-        "timeline": [
-            ["Aug ’22", 38], ["Jan ’23", 72], ["Jun ’23", 55], ["Nov ’23", 91], ["Apr ’24", 74],
-            ["Sep ’24", 128], ["Feb ’25", 103], ["Jul ’25", 157], ["Dec ’25", 123], ["Jul ’26", 146]
-        ],
-        "cards": [
-            {"eyebrow": "The balanced one", "title": "Alex", "detail": "52% you · 48% Alex", "tone": "lavender", "icon": "↔"},
-            {"eyebrow": "The long-running thread", "title": "Sam", "detail": "1,248 days in conversation", "tone": "peach", "icon": "∞"},
-            {"eyebrow": "The quiet constant", "title": "Jordan", "detail": "Fewer texts, steady rhythm", "tone": "mint", "icon": "◌"},
-            {"eyebrow": "Most changed", "title": "Maya", "detail": "3.1× more active this year", "tone": "sky", "icon": "↗"}
-        ],
-        "awards": [
-            {"eyebrow": "Your Day One", "title": "Sam", "detail": "In your messages since 2022", "tone": "lavender", "icon": "✦"},
-            {"eyebrow": "The Conversation Starter", "title": "Alex", "detail": "They begin 51% of your conversations", "tone": "peach", "icon": "→"},
-            {"eyebrow": "The Balanced Friendship", "title": "Alex", "detail": "52% you · 48% them", "tone": "mint", "icon": "↔"},
-            {"eyebrow": "The Marathon", "title": "Maya", "detail": "184 messages in one stretch", "tone": "sky", "icon": "∞"},
-            {"eyebrow": "The Double-Texter", "title": "Sam", "detail": "32 follow-ups from you", "tone": "peach", "icon": "••"},
-            {"eyebrow": "The Paragraph Writer", "title": "Jordan", "detail": "126 characters per message", "tone": "lavender", "icon": "¶"}
-        ],
-        "story": "Alex is one of the rhythms you returned to most. Your messages are remarkably balanced, and your conversations keep finding their way back to each other.",
-        "discovery": {"name": "Jordan", "rank": 5, "messages": 2948},
-        "fingerprint": {"name": "Alex", "traits": [
-            {"label": "Deep conversations", "value": 82, "detail": "12 messages per stretch"},
-            {"label": "Shared energy", "value": 96, "detail": "96% message balance"},
-            {"label": "Consistency", "value": 88, "detail": "42 active months"},
-            {"label": "Late-night energy", "value": 58, "detail": "214 messages after midnight"}
-        ]},
-        "people": [
-            {"name": "Alex", "initial": "A", "messages": "8,942", "balance": 96, "conversation_score": 94, "connection_score": 93, "initiation": .49, "reply_minutes": 18, "note": "even energy", "timeline": [["Oct ’25", 88], ["Nov ’25", 71]], "yearly": [["2022", 440], ["2023", 864], ["2024", 753], ["2025", 1220], ["2026", 680]]},
-            {"name": "Sam", "initial": "S", "messages": "6,217", "balance": 78, "conversation_score": 82, "connection_score": 83, "initiation": .56, "reply_minutes": 25, "note": "longest history", "timeline": [["Oct ’25", 55], ["Nov ’25", 80]], "yearly": [["2022", 600], ["2023", 790], ["2024", 660], ["2025", 920], ["2026", 470]]},
-            {"name": "Maya", "initial": "M", "messages": "5,416", "balance": 84, "conversation_score": 87, "connection_score": 88, "initiation": .51, "reply_minutes": 12, "note": "growing fast", "timeline": [["Oct ’25", 45], ["Nov ’25", 90]], "yearly": [["2022", 100], ["2023", 280], ["2024", 670], ["2025", 1110], ["2026", 790]]},
-        ],
-    }
-
-
-def report_from_analysis(analysis: dict) -> dict:
+def report_from_analysis(analysis: dict, exclude: Iterable[str] = ()) -> dict:
     """Turn local-only metrics into the visual report contract used by the UI."""
+    left_out = {"facetime", *(name.casefold() for name in exclude)}
     people = [
         person for person in analysis.get("people", [])
         if person.get("has_saved_name")
-        and _first_name(person).casefold() not in {"baka", "facetime"}
-        and person["total_messages"] >= 400
+        and _first_name(person).casefold() not in left_out
+        and person["total_messages"] >= MIN_MESSAGES
     ]
     people = _combine_same_first_names(people)
     if not people:
-        raise RuntimeError("No saved Contacts met the report filters (at least 400 messages, excluding Baka and FaceTime).")
+        raise RuntimeError(f"No saved contact has at least {MIN_MESSAGES} messages with you outside group chats.")
     top = people[0]
     def name_for(person: dict) -> str:
         # Keep full contact names local; the report only exposes a first name.
@@ -177,7 +151,7 @@ def report_from_analysis(analysis: dict) -> dict:
             "headline": "A rhythm you return to.",
             "body": f"This conversation has {top['total_messages']:,} messages across {top['session_count']} distinct stretches of time. The numbers describe activity, not what the relationship means.",
             "sent_ratio": top["sent_ratio"], "initiation_ratio": top["initiation_ratio"], "total_messages": top["total_messages"], "your_reply_minutes": top["your_reply_minutes"], "their_reply_minutes": top["their_reply_minutes"],
-            "reply_minutes": top["median_reply_minutes"], "active_months": max(1, len(analysis.get("timeline", []))),
+            "reply_minutes": top["median_reply_minutes"], "active_months": top["active_months"],
         },
         "timeline": top.get("timeline") or analysis.get("timeline", []), "cards": cards,
         "awards": awards,

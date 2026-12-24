@@ -1,12 +1,13 @@
 """Deterministic, local-only friendship metrics.
 
 This module deliberately reports communication patterns, not emotional intent.
+Hours, months and years are in this Mac's time zone.
 """
 from __future__ import annotations
 
 from collections import defaultdict
 from dataclasses import asdict, dataclass
-from datetime import datetime, timezone
+from datetime import datetime
 from math import log1p
 from statistics import mean
 from typing import Callable, Iterable
@@ -60,7 +61,7 @@ def analyze(messages: Iterable[Message], display_name: Callable[[str], str] | No
         starts_mine = sum(1 for session in sessions if session and session[0].is_from_me)
         late_night_messages = sum(
             1 for message in thread
-            if datetime.fromtimestamp(message.timestamp, tz=timezone.utc).hour < 5
+            if datetime.fromtimestamp(message.timestamp).hour < 5
         )
         text_lengths = [len(message.text.strip()) for message in thread if message.text and message.text.strip()]
         reply_times = [
@@ -86,11 +87,11 @@ def analyze(messages: Iterable[Message], display_name: Callable[[str], str] | No
         person_monthly: dict[str, int] = defaultdict(int)
         person_yearly: dict[str, int] = defaultdict(int)
         for message in thread:
-            person_monthly[datetime.fromtimestamp(message.timestamp, tz=timezone.utc).strftime("%b ’%y")] += 1
-            person_yearly[datetime.fromtimestamp(message.timestamp, tz=timezone.utc).strftime("%Y")] += 1
+            person_monthly[datetime.fromtimestamp(message.timestamp).strftime("%b ’%y")] += 1
+            person_yearly[datetime.fromtimestamp(message.timestamp).strftime("%Y")] += 1
         resolved_name = display_name(person)
-        first_datetime = datetime.fromtimestamp(thread[0].timestamp, tz=timezone.utc)
-        last_datetime = datetime.fromtimestamp(thread[-1].timestamp, tz=timezone.utc)
+        first_datetime = datetime.fromtimestamp(thread[0].timestamp)
+        last_datetime = datetime.fromtimestamp(thread[-1].timestamp)
         relationship_months = (last_datetime.year - first_datetime.year) * 12 + last_datetime.month - first_datetime.month + 1
         people.append({
             "name": resolved_name,
@@ -133,15 +134,15 @@ def analyze(messages: Iterable[Message], display_name: Callable[[str], str] | No
         )
     monthly: dict[str, int] = defaultdict(int)
     for row in rows:
-        monthly[datetime.fromtimestamp(row.timestamp, tz=timezone.utc).strftime("%b ’%y")] += 1
+        monthly[datetime.fromtimestamp(row.timestamp).strftime("%b ’%y")] += 1
     timeline = list(monthly.items())[-10:]
     return {
         "people": sorted(people, key=lambda person: person["total_messages"], reverse=True),
         "message_count": len(rows),
         "conversation_count": len({row.chat_id for row in rows}),
         "date_range": (
-            f"{datetime.fromtimestamp(rows[0].timestamp, tz=timezone.utc).strftime('%b %Y')} — "
-            f"{datetime.fromtimestamp(rows[-1].timestamp, tz=timezone.utc).strftime('%b %Y')}"
+            f"{datetime.fromtimestamp(rows[0].timestamp).strftime('%b %Y')} — "
+            f"{datetime.fromtimestamp(rows[-1].timestamp).strftime('%b %Y')}"
         ) if rows else "No dated messages",
         "timeline": timeline,
     }
